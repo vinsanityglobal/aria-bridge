@@ -40,7 +40,10 @@ def publish():
             buyer TEXT, request_id TEXT, receipt TEXT UNIQUE, id TEXT, version TEXT,
             amount INTEGER, issued_at TEXT, PRIMARY KEY(buyer,request_id),
             UNIQUE(buyer,id,version), FOREIGN KEY(id,version) REFERENCES offers(id,version))""")
-        for item in json.loads(Path(__file__).with_name("catalog.json").read_text()):
+        items = json.loads(Path(__file__).with_name("catalog.json").read_text())
+        if edition := os.getenv("PULSE_STAGING_EDITION"):
+            items.append(json.loads(edition))
+        for item in items:
             payload = json.dumps(item["aip"], sort_keys=True, separators=(",", ":")).encode()
             fields = (item["id"], item["version"], item["tag"], item["preview"],
                       item["price_cents"], hashlib.sha256(payload).hexdigest(), payload)
@@ -52,16 +55,26 @@ def publish():
 
 def buyer(ctx):
     header = ctx.request_context.request.headers.get("authorization", "")
-    if not hmac.compare_digest(header.encode(), ("Bearer " + TOKEN).encode()):
-        raise ValueError("Sandbox buyer credential required")
-    return "pilot-buyer"
+    if hmac.compare_digest(header.encode(), ("Bearer " + TOKEN).encode()):
+        return "pilot-buyer"
+    trial = os.getenv("PULSE_TRIAL_TOKEN", "")
+    if len(trial) >= 32 and hmac.compare_digest(header.encode(), ("Bearer " + trial).encode()):
+        return "edition-trial"
+    raise ValueError("Sandbox buyer credential required")
 
 
 def previews():
     with closing(sqlite3.connect(DB)) as db:
         db.row_factory = sqlite3.Row
-        return [dict(row, currency="USD", mode="sandbox") for row in db.execute(
-            "SELECT id,version,tag,preview,price_cents,sha256 FROM offers ORDER BY rowid")]
+        rows = db.execute("SELECT * FROM offers ORDER BY rowid")
+        result = []
+        for row in rows:
+            public = dict(row)
+            payload = json.loads(public.pop("payload"))
+            if "public_preview" in payload:
+                public["coverage_details"] = payload["public_preview"]
+            result.append(dict(public, currency="USD", mode="sandbox"))
+        return result
 
 
 @mcp.custom_route("/feed.json", methods=["GET"])

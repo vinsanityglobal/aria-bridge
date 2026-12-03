@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import uuid
+from datetime import datetime, timezone
 
 import httpx
 from mcp import ClientSession
@@ -30,14 +31,26 @@ async def run():
                 offers = (await call("read_feed"))["result"]
                 budget = int(os.getenv("PULSE_BUDGET_CENTS", "100"))
                 decisions = []
+                target_zip = os.getenv("PULSE_TARGET_ZIP")
+                if target_zip is None and any("coverage_details" in item for item in offers):
+                    target_zip = "33547"
+                # ISO UTC timestamps in the published feed sort chronologically.
+                if target_zip:
+                    offers.sort(key=lambda item: item.get("coverage_details", {}).get("checked_at", ""), reverse=True)
+                    offers.sort(key=lambda item: item["tag"] == "#PS5-US")
                 for offer in offers:
+                    coverage = offer.get("coverage_details", {})
                     if offer["tag"] != "#PS5-US":
                         reason = "skip: irrelevant tag"
+                    elif target_zip and coverage.get("target_zip") != target_zip:
+                        reason = "skip: outside requested coverage"
+                    elif target_zip and datetime.fromisoformat(coverage["recheck_by"]) <= datetime.now(timezone.utc):
+                        reason = "skip: evidence expired"
                     elif offer["currency"] != "USD" or offer["price_cents"] > budget:
                         reason = "skip: currency or budget"
                     else:
                         reason = "select"
-                    decisions.append({"offer":offer["id"], "decision":reason})
+                    decisions.append({"offer":offer["id"], "version":offer["version"], "decision":reason})
                     if reason == "select":
                         break
                 else:
