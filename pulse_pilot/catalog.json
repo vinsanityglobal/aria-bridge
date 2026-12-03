@@ -1,0 +1,10 @@
+[
+  {
+    "id":"travel-eu", "version":"pilot.1", "tag":"#Travel-EU", "preview":"European rail itinerary specimen", "price_cents":25,
+    "aip":{"type":"RESULT","id":"travel-eu","version":"pilot.1","classification":"sandbox fixture","finding":"Synthetic control offer for the buyer relevance test."}
+  },
+  {
+    "id":"ps5-us", "version":"pilot.1", "tag":"#PS5-US", "preview":"US PS5 Slim disc console. A research specimen on seller and inventory evidence.", "price_cents":75,
+    "aip":{"type":"RESULT","id":"ps5-us","version":"pilot.1","classification":"sandbox fixture","rights":"pilot evaluation only","scope":"US PS5 Slim disc console, 1TB","finding":"An Add to Cart control alone cannot establish checkout availability for a buyer's ZIP. A marketplace listing requires a specific seller and condition before prices can be compared.","evidence":[{"url":"https://www.bestbuy.com/product/-/6646419","sku":"6646419","field_to_verify":"ZIP-specific availability"},{"url":"https://www.walmart.com/ip/17816601985","field_to_verify":"seller, condition and destination"}],"limits":"Methodology specimen. No current stock, price, affiliate eligibility or editorial approval asserted."}
+  }
+]
