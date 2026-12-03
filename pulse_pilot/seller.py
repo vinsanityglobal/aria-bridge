@@ -1,0 +1,150 @@
+"""Isolated Pulse MCP seller. The SQLite entries are the sandbox payment ledger."""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from mcp.server.fastmcp import Context, FastMCP
+from starlette.responses import JSONResponse
+
+DB = os.environ.get("PULSE_DB", "pulse.sqlite3")
+TOKEN = os.environ["PULSE_BUYER_TOKEN"]
+if len(TOKEN) < 32:
+    raise ValueError("Configure a random sandbox buyer token of at least 32 characters")
+CREDIT = 200
+mcp = FastMCP("ARIA Pulse sandbox", host=os.getenv("HOST", "127.0.0.1"),
+              port=int(os.getenv("PORT", "8080")), stateless_http=True, json_response=True)
+
+
+@contextmanager
+def transaction():
+    with closing(sqlite3.connect(DB, timeout=15)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def publish():
+    with transaction() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS offers(
+            id TEXT, version TEXT, tag TEXT, preview TEXT, price_cents INTEGER,
+            sha256 TEXT, payload BLOB, PRIMARY KEY(id,version))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS charges(
+            buyer TEXT, request_id TEXT, receipt TEXT UNIQUE, id TEXT, version TEXT,
+            amount INTEGER, issued_at TEXT, PRIMARY KEY(buyer,request_id),
+            UNIQUE(buyer,id,version), FOREIGN KEY(id,version) REFERENCES offers(id,version))""")
+        items = json.loads(Path(__file__).with_name("catalog.json").read_text())
+        if edition := os.getenv("PULSE_STAGING_EDITION"):
+            items.append(json.loads(edition))
+        for item in items:
+            payload = json.dumps(item["aip"], sort_keys=True, separators=(",", ":")).encode()
+            fields = (item["id"], item["version"], item["tag"], item["preview"],
+                      item["price_cents"], hashlib.sha256(payload).hexdigest(), payload)
+            db.execute("INSERT OR IGNORE INTO offers VALUES(?,?,?,?,?,?,?)", fields)
+            row = db.execute("SELECT * FROM offers WHERE id=? AND version=?", fields[:2]).fetchone()
+            if tuple(row) != fields:
+                raise ValueError("Published offer changed. Assign a new version.")
+
+
+def buyer(ctx):
+    header = ctx.request_context.request.headers.get("authorization", "")
+    if hmac.compare_digest(header.encode(), ("Bearer " + TOKEN).encode()):
+        return "pilot-buyer"
+    trial = os.getenv("PULSE_TRIAL_TOKEN", "")
+    if len(trial) >= 32 and hmac.compare_digest(header.encode(), ("Bearer " + trial).encode()):
+        return "edition-trial"
+    raise ValueError("Sandbox buyer credential required")
+
+
+def previews():
+    with closing(sqlite3.connect(DB)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("SELECT * FROM offers ORDER BY rowid")
+        result = []
+        for row in rows:
+            public = dict(row)
+            payload = json.loads(public.pop("payload"))
+            if "public_preview" in payload:
+                public["coverage_details"] = payload["public_preview"]
+            result.append(dict(public, currency="USD", mode="sandbox"))
+        return result
+
+
+@mcp.custom_route("/feed.json", methods=["GET"])
+async def feed_http(request):
+    return JSONResponse(previews())
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request):
+    return JSONResponse({"service": "pulse-feed", "mode": "sandbox"})
+
+
+@mcp.tool()
+def read_feed() -> list[dict]:
+    """Read free versioned offers. Prices use sandbox USD cents."""
+    return previews()
+
+
+def account(db, principal):
+    count, spent = db.execute("SELECT count(*),coalesce(sum(amount),0) FROM charges WHERE buyer=?",
+                              (principal,)).fetchone()
+    return {"mode":"sandbox", "charge_count":count, "spent_cents":spent, "balance_cents":CREDIT-spent}
+
+
+@mcp.tool()
+def wallet(ctx: Context) -> dict:
+    """Read the authenticated sandbox buyer's credit balance and charge count."""
+    with transaction() as db:
+        return account(db, buyer(ctx))
+
+
+@mcp.tool()
+def purchase(id: str, version: str, max_cents: int, request_id: str, ctx: Context) -> dict:
+    """Purchase the specified immutable edition with a caller-supplied spending ceiling."""
+    principal = buyer(ctx)
+    if not 1 <= len(request_id) <= 128:
+        raise ValueError("Expected a request ID of 1 to 128 characters")
+    with transaction() as db:
+        offer = db.execute("SELECT * FROM offers WHERE id=? AND version=?", (id, version)).fetchone()
+        if not offer or offer["price_cents"] > max_cents:
+            raise ValueError("Offer unavailable within budget")
+        charge = db.execute("SELECT * FROM charges WHERE buyer=? AND request_id=?",
+                            (principal, request_id)).fetchone()
+        if charge and (charge["id"], charge["version"]) != (id, version):
+            raise ValueError("Request ID already bound to another offer")
+        charge = db.execute("SELECT * FROM charges WHERE buyer=? AND id=? AND version=?",
+                            (principal, id, version)).fetchone()
+        if not charge:
+            if offer["price_cents"] > account(db, principal)["balance_cents"]:
+                raise ValueError("Insufficient sandbox funds")
+            db.execute("INSERT INTO charges VALUES(?,?,?,?,?,?,?)",
+                       (principal, request_id, uuid.uuid4().hex, id, version, offer["price_cents"],
+                        datetime.now(timezone.utc).isoformat()))
+            charge = db.execute("SELECT * FROM charges WHERE buyer=? AND request_id=?",
+                                (principal, request_id)).fetchone()
+        return dict(charge, sha256=offer["sha256"], currency="USD", mode="sandbox", type="RECEIPT")
+
+
+@mcp.tool()
+def retrieve(receipt: str, ctx: Context) -> dict:
+    """Deliver the exact stored bytes purchased by this authenticated buyer."""
+    with transaction() as db:
+        row = db.execute("""SELECT id,version,payload FROM charges JOIN offers USING(id,version)
+                            WHERE buyer=? AND receipt=?""", (buyer(ctx), receipt)).fetchone()
+        if not row:
+            raise ValueError("No entitlement for receipt")
+        return {"id":row["id"], "version":row["version"], "receipt":receipt,
+                "payload_base64":base64.b64encode(row["payload"]).decode()}
+
+
+if __name__ == "__main__":
+    publish()
+    mcp.run(transport="streamable-http")
