@@ -43,7 +43,13 @@ def publish():
         items = json.loads(Path(__file__).with_name("catalog.json").read_text())
         if edition := os.getenv("PULSE_STAGING_EDITION"):
             items.append(json.loads(edition))
+        if trend := os.getenv("PULSE_TREND_EDITION"):
+            items.append(json.loads(trend))
         for item in items:
+            if type(item["price_cents"]) is not int or item["price_cents"] <= 0:
+                raise ValueError("A positive integer price is required")
+            if any(item[k] != item["aip"][k] for k in ("id", "version")):
+                raise ValueError("Edition identity mismatch")
             payload = json.dumps(item["aip"], sort_keys=True, separators=(",", ":")).encode()
             fields = (item["id"], item["version"], item["tag"], item["preview"],
                       item["price_cents"], hashlib.sha256(payload).hexdigest(), payload)
@@ -60,6 +66,9 @@ def buyer(ctx):
     trial = os.getenv("PULSE_TRIAL_TOKEN", "")
     if len(trial) >= 32 and hmac.compare_digest(header.encode(), ("Bearer " + trial).encode()):
         return "edition-trial"
+    demo = os.getenv("PULSE_TREND_TOKEN", "")
+    if len(demo) >= 32 and hmac.compare_digest(header.encode(), ("Bearer " + demo).encode()):
+        return "trend-trial"
     raise ValueError("Sandbox buyer credential required")
 
 
@@ -106,6 +115,21 @@ def wallet(ctx: Context) -> dict:
         return account(db, buyer(ctx))
 
 
+def validate_window(payload, now):
+    if "public_preview" not in payload and payload.get("classification") == "sandbox fixture":
+        return
+    window = payload.get("public_preview")
+    if not isinstance(window, dict):
+        raise ValueError("Missing evidence window")
+    try:
+        start, end = (datetime.fromisoformat(window[k]) for k in ("checked_at", "recheck_by"))
+        valid = start <= now < end
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError("Offer outside evidence window")
+
+
 @mcp.tool()
 def purchase(id: str, version: str, max_cents: int, request_id: str, ctx: Context) -> dict:
     """Purchase the specified immutable edition with a caller-supplied spending ceiling."""
@@ -123,6 +147,7 @@ def purchase(id: str, version: str, max_cents: int, request_id: str, ctx: Contex
         charge = db.execute("SELECT * FROM charges WHERE buyer=? AND id=? AND version=?",
                             (principal, id, version)).fetchone()
         if not charge:
+            validate_window(json.loads(offer["payload"]), datetime.now(timezone.utc))
             if offer["price_cents"] > account(db, principal)["balance_cents"]:
                 raise ValueError("Insufficient sandbox funds")
             db.execute("INSERT INTO charges VALUES(?,?,?,?,?,?,?)",

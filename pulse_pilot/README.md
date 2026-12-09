@@ -36,3 +36,26 @@ For a dated offer the demo buyer defaults to ZIP 33547, considers newer research
 first, and skips coverage mismatches and expired editions. Override PULSE_TARGET_ZIP
 or PULSE_BUDGET_CENTS to exercise rejection. After expiry use the original receipt
 to retrieve purchased historical evidence. The six-hour cutoff is a research policy.
+
+## Historical holiday comparison
+
+Run from pulse_pilot with the dependencies above installed.
+
+    python -m unittest -v test_trend
+    export PULSE_TAG='#HolidayShopping-US'
+    export PULSE_TREND_EDITION="$(python trend.py)"
+    sh demo.sh
+    PULSE_BUDGET_CENTS=49 sh demo.sh
+
+The edition compares manually transcribed Adobe forecast and reported figures.
+It is public evaluation material. The dates are fixed. After December 16 at
+11:19 UTC the buyer skips it and the server refuses new purchases. Existing
+buyers can recover receipts and bytes. Review sources and issue a new version
+for future trials. The unit tests use a fixed clock for the boundary.
+
+On isolated staging, set PULSE_TREND_EDITION to the JSON and PULSE_TREND_TOKEN
+to a unique random credential. Pass that credential to buyer.py as
+PULSE_BUYER_TOKEN. The trend buyer has a separate 200-cent sandbox wallet.
+No processor, LLM, automatic source collection or Kernel call is involved.
+The buyer recomputes the growth spread change after retrieval. A correct
+calculation demonstrates data use, not willingness to pay.
