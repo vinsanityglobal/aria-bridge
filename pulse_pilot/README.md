@@ -59,3 +59,21 @@ PULSE_BUYER_TOKEN. The trend buyer has a separate 200-cent sandbox wallet.
 No processor, LLM, automatic source collection or Kernel call is involved.
 The buyer recomputes the growth spread change after retrieval. A correct
 calculation demonstrates data use, not willingness to pay.
+
+## Verify the published holiday edition
+
+Set PULSE_VERIFY_HOLIDAY=1 on the single-replica staging seller to re-read
+the two public Adobe releases on startup and every six hours until expiry.
+The monitor covers only us-holiday-online 2026-12-09.1. It reconciles eight
+figures and the difference between the two growth spreads. SQLite records
+the extracted facts, source hashes, changes and check times. GET /evidence.json
+and the free MCP feed expose status without revealing the paid observations.
+Pending, failed, changed or overdue checks block new sales. A check becomes
+overdue after seven hours. Prior receipts still work. The original expiry
+remains in force. There is no automatic extension, replacement or repricing.
+
+For changes, review the underlying figures and create a separate edition
+with its own interpretation and monitoring scope. The parser is specific to
+the wording of these two reports. A formatting change can suspend sales.
+The historical demo still runs offline by default. Run python -m unittest
+-v test_trend for simulated revision, source outage and entitlement tests.

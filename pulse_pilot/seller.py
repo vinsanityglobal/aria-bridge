@@ -6,6 +6,8 @@ import json
 import os
 import sqlite3
 import uuid
+import threading
+import monitor
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +42,7 @@ def publish():
             buyer TEXT, request_id TEXT, receipt TEXT UNIQUE, id TEXT, version TEXT,
             amount INTEGER, issued_at TEXT, PRIMARY KEY(buyer,request_id),
             UNIQUE(buyer,id,version), FOREIGN KEY(id,version) REFERENCES offers(id,version))""")
+        db.execute("CREATE TABLE IF NOT EXISTS holiday_checks(checked TEXT, result TEXT)")
         items = json.loads(Path(__file__).with_name("catalog.json").read_text())
         if edition := os.getenv("PULSE_STAGING_EDITION"):
             items.append(json.loads(edition))
@@ -82,6 +85,8 @@ def previews():
             payload = json.loads(public.pop("payload"))
             if "public_preview" in payload:
                 public["coverage_details"] = payload["public_preview"]
+            if (row["id"], row["version"]) == monitor.KEY and monitoring():
+                public["verification"] = monitor.status(db)
             result.append(dict(public, currency="USD", mode="sandbox"))
         return result
 
@@ -89,6 +94,17 @@ def previews():
 @mcp.custom_route("/feed.json", methods=["GET"])
 async def feed_http(request):
     return JSONResponse(previews())
+
+
+def monitoring():
+    return os.getenv("PULSE_VERIFY_HOLIDAY") == "1"
+
+
+@mcp.custom_route("/evidence.json", methods=["GET"])
+async def evidence_http(request):
+    with closing(sqlite3.connect(DB)) as db:
+        return JSONResponse(monitor.status(db) if monitoring() else {"status": "disabled"},
+                            headers={"Cache-Control": "no-store"})
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -147,6 +163,8 @@ def purchase(id: str, version: str, max_cents: int, request_id: str, ctx: Contex
         charge = db.execute("SELECT * FROM charges WHERE buyer=? AND id=? AND version=?",
                             (principal, id, version)).fetchone()
         if not charge:
+            if (id, version) == monitor.KEY and monitoring() and monitor.status(db)["status"] != "verified":
+                raise ValueError("Holiday evidence is awaiting verification")
             validate_window(json.loads(offer["payload"]), datetime.now(timezone.utc))
             if offer["price_cents"] > account(db, principal)["balance_cents"]:
                 raise ValueError("Insufficient sandbox funds")
@@ -172,4 +190,6 @@ def retrieve(receipt: str, ctx: Context) -> dict:
 
 if __name__ == "__main__":
     publish()
+    if monitoring():
+        threading.Thread(target=monitor.loop, args=(transaction,), daemon=True).start()
     mcp.run(transport="streamable-http")

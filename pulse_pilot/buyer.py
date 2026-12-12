@@ -51,6 +51,8 @@ async def run():
                         reason = "skip: irrelevant tag"
                     elif offer.get("mode") != "sandbox":
                         reason = "skip: sandbox only"
+                    elif "verification" in offer and offer["verification"].get("status") != "verified":
+                        reason = "skip: evidence unavailable"
                     elif target_zip and coverage.get("target_zip") != target_zip:
                         reason = "skip: outside requested coverage"
                     elif (coverage or tag != "#PS5-US") and not current(coverage):
