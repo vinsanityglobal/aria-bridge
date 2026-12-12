@@ -13,6 +13,14 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 
+def current(coverage):
+    try:
+        return (datetime.fromisoformat(coverage["checked_at"]) <= datetime.now(timezone.utc)
+                < datetime.fromisoformat(coverage["recheck_by"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 async def run():
     url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/mcp"
     headers = {"Authorization":"Bearer " + os.environ["PULSE_BUYER_TOKEN"]}
@@ -31,21 +39,24 @@ async def run():
                 offers = (await call("read_feed"))["result"]
                 budget = int(os.getenv("PULSE_BUDGET_CENTS", "100"))
                 decisions = []
-                target_zip = os.getenv("PULSE_TARGET_ZIP")
-                if target_zip is None and any("coverage_details" in item for item in offers):
+                tag = os.getenv("PULSE_TAG", "#PS5-US")
+                target_zip = os.getenv("PULSE_TARGET_ZIP") if tag == "#PS5-US" else None
+                if tag == "#PS5-US" and target_zip is None and any(
+                        item["tag"] == tag and "coverage_details" in item for item in offers):
                     target_zip = "33547"
-                # ISO UTC timestamps in the published feed sort chronologically.
-                if target_zip:
-                    offers.sort(key=lambda item: item.get("coverage_details", {}).get("checked_at", ""), reverse=True)
-                    offers.sort(key=lambda item: item["tag"] == "#PS5-US")
+                offers.sort(key=lambda item: item.get("coverage_details", {}).get("checked_at", ""), reverse=True)
                 for offer in offers:
                     coverage = offer.get("coverage_details", {})
-                    if offer["tag"] != "#PS5-US":
+                    if offer["tag"] != tag:
                         reason = "skip: irrelevant tag"
+                    elif offer.get("mode") != "sandbox":
+                        reason = "skip: sandbox only"
+                    elif "verification" in offer and offer["verification"].get("status") != "verified":
+                        reason = "skip: evidence unavailable"
                     elif target_zip and coverage.get("target_zip") != target_zip:
                         reason = "skip: outside requested coverage"
-                    elif target_zip and datetime.fromisoformat(coverage["recheck_by"]) <= datetime.now(timezone.utc):
-                        reason = "skip: evidence expired"
+                    elif (coverage or tag != "#PS5-US") and not current(coverage):
+                        reason = "skip: evidence expired or invalid"
                     elif offer["currency"] != "USD" or offer["price_cents"] > budget:
                         reason = "skip: currency or budget"
                     else:
@@ -72,6 +83,16 @@ async def run():
                 assert all((o["id"], o["version"]) == (offer["id"], offer["version"])
                            for o in (item, aip, receipt))
                 assert after["charge_count"] - before["charge_count"] in (0, 1)
+                if tag == "#HolidayShopping-US":
+                    from decimal import Decimal
+                    forecast, reported = (e["days"] for e in aip["evidence"])
+                    def lead(days):
+                        return Decimal(days["Black Friday"][1]) - Decimal(days["Cyber Monday"][1])
+                    change = lead(reported) - lead(forecast)
+                    if change != Decimal(aip["metrics"]["lead_change_pp"]):
+                        raise ValueError("Evidence does not support change")
+                    decisions.append({"answer": "Black Friday growth lead vs forecast (pp)",
+                                      "before": "unknown from preview", "after": str(change)})
                 print(json.dumps(dict(endpoint=url, budget_cents=budget, decisions=decisions,
                     before=before, receipt=receipt, after_purchase=after,
                     retry_receipts=[r["receipt"] for r in retries], after_retries=final,

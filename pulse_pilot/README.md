@@ -36,3 +36,44 @@ For a dated offer the demo buyer defaults to ZIP 33547, considers newer research
 first, and skips coverage mismatches and expired editions. Override PULSE_TARGET_ZIP
 or PULSE_BUDGET_CENTS to exercise rejection. After expiry use the original receipt
 to retrieve purchased historical evidence. The six-hour cutoff is a research policy.
+
+## Historical holiday comparison
+
+Run from pulse_pilot with the dependencies above installed.
+
+    python -m unittest -v test_trend
+    export PULSE_TAG='#HolidayShopping-US'
+    export PULSE_TREND_EDITION="$(python trend.py)"
+    sh demo.sh
+    PULSE_BUDGET_CENTS=49 sh demo.sh
+
+The edition compares manually transcribed Adobe forecast and reported figures.
+It is public evaluation material. The dates are fixed. After December 16 at
+11:19 UTC the buyer skips it and the server refuses new purchases. Existing
+buyers can recover receipts and bytes. Review sources and issue a new version
+for future trials. The unit tests use a fixed clock for the boundary.
+
+On isolated staging, set PULSE_TREND_EDITION to the JSON and PULSE_TREND_TOKEN
+to a unique random credential. Pass that credential to buyer.py as
+PULSE_BUYER_TOKEN. The trend buyer has a separate 200-cent sandbox wallet.
+No processor, LLM, automatic source collection or Kernel call is involved.
+The buyer recomputes the growth spread change after retrieval. A correct
+calculation demonstrates data use, not willingness to pay.
+
+## Verify the published holiday edition
+
+Set PULSE_VERIFY_HOLIDAY=1 on the single-replica staging seller to re-read
+the two public Adobe releases on startup and every six hours until expiry.
+The monitor covers only us-holiday-online 2026-12-09.1. It reconciles eight
+figures and the difference between the two growth spreads. SQLite records
+the extracted facts, source hashes, changes and check times. GET /evidence.json
+and the free MCP feed expose status without revealing the paid observations.
+Pending, failed, changed or overdue checks block new sales. A check becomes
+overdue after seven hours. Prior receipts still work. The original expiry
+remains in force. There is no automatic extension, replacement or repricing.
+
+For changes, review the underlying figures and create a separate edition
+with its own interpretation and monitoring scope. The parser is specific to
+the wording of these two reports. A formatting change can suspend sales.
+The historical demo still runs offline by default. Run python -m unittest
+-v test_trend for simulated revision, source outage and entitlement tests.
