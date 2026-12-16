@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 import threading
 import monitor
+import storefront
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -106,6 +107,8 @@ async def evidence_http(request):
         return JSONResponse(monitor.status(db) if monitoring() else {"status": "disabled"},
                             headers={"Cache-Control": "no-store"})
 
+
+storefront.register(mcp)
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request):
